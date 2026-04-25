@@ -1,0 +1,103 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  db:
+    image: mariadb
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    ports:
+      - "3306:3306"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "mariadb", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}", "-e", "SELECT 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  phpmyadmin:
+    image: phpmyadmin
+    restart: unless-stopped
+    ports:
+      - 8090:80
+    environment:
+      - PMA_ARBITRARY=1
+
+  orders:
+    build:
+      context: ./orders
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8080:8080"                 # ← Port freigeben!
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD}
+      RABBIT_USERNAME: ${RABBIT_USERNAME}
+      RABBIT_PASSWORD: ${RABBIT_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy  # ← WARTE auf DB!
+      rabbitmq:
+        condition: service_started
+
+  stock:
+    build:
+      context: ./stock
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8081:8081"                 # ← Port freigeben!
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      STOCK_DB_PASSWORD: ${STOCK_DB_PASSWORD}
+      RABBIT_USERNAME: ${RABBIT_USERNAME}
+      RABBIT_PASSWORD: ${RABBIT_PASSWORD}
+    depends_on:
+      - db
+      - rabbitmq
+
+  delivery:
+    build:
+      context: ./delivery
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8082:8082"                 # ← Port freigeben!
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DELIVERY_DB_PASSWORD: ${DELIVERY_DB_PASSWORD}
+      RABBIT_USERNAME: ${RABBIT_USERNAME}
+      RABBIT_PASSWORD: ${RABBIT_PASSWORD}
+    depends_on:
+      - db
+      - rabbitmq
+
+  apigateway:
+    build:
+      context: ./apigateway
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "9999:9999"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+    depends_on:
+      - orders
+      - stock
+      - delivery
+
+  frontend:
+    image: nginx:alpine
+    restart: always
+    ports:
+      - "5500:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    depends_on:
+      - apigateway
